@@ -1,36 +1,46 @@
 /* MathQuest · progress store, adaptive engine, spaced review, points and badges.
-   Everything stays in this browser (localStorage). Nothing is sent anywhere. */
+   Everything is saved in this browser (localStorage). js/cloud.js copies it to the
+   shared database, but only when a student has signed in. */
 (() => {
   const KEY = 'mathquest.v1', DAY = 864e5;
   const now = () => MQ.clock ? MQ.clock() : Date.now();
   const dayOf = (t = now()) => { const x = new Date(t); return `${x.getFullYear()}-${String(x.getMonth() + 1).padStart(2, '0')}-${String(x.getDate()).padStart(2, '0')}`; };
   const addDays = (day, n) => { const [y, m, d] = day.split('-').map(Number); return dayOf(new Date(y, m - 1, d + n, 12).getTime()); };
-  const fresh = () => ({ v: 1, lang: 'en', nick: '', points: 0, topics: {}, hist: [], mist: [], badges: {}, seen: [], session: null, pin: null, daily: null, weekly: null, count: { work: 0, persist: 0, olympiad: 0, levelUp: 0, reviewed: 0 }, nextId: 1 });
+  const fresh = () => ({ v: 1, lang: 'en', nick: '', points: 0, topics: {}, hist: [], mist: [], badges: {}, seen: [], session: null, pin: null, daily: null, weekly: null, count: { work: 0, persist: 0, olympiad: 0, levelUp: 0, reviewed: 0 }, nextId: 1, cloud: null, dc: {} });
+  const uid = () => now().toString(36) + Math.random().toString(36).slice(2, 10);
+  /* Older saves: give every row a lasting id, and keep level changes as a time, so that devices can be joined. */
+  const migrate = o => {
+    o.hist.forEach(h => { h.u ||= `L${h.t}-${h.id}`; }); o.mist.forEach(m => { m.u ||= `L${m.day}-${m.id}`; });
+    for (const k in o.topics) { const x = o.topics[k]; if (x.at === undefined) { x.at = o.hist.reduce((a, h) => h.id <= (x.since || 0) ? Math.max(a, h.t) : a, 0); x.mod = x.at; delete x.since; } }
+    return o;
+  };
+  const lastT = () => S.hist.length ? S.hist[S.hist.length - 1].t : 0;
+  const mark = t => { t.at = lastT(); t.mod = Math.max(now(), (t.mod || 0) + 1); };
   let S = fresh(), persistent = true;
   const storage = () => { try { const s = globalThis.localStorage; s.setItem(KEY + '.t', '1'); s.removeItem(KEY + '.t'); return s; } catch { return null; } };
   const valid = o => o && o.v === 1 && Array.isArray(o.hist) && Array.isArray(o.mist) && o.topics && typeof o.points === 'number';
   const load = () => {
     const st = storage(); persistent = !!st; if (!st) return S;
-    try { const o = JSON.parse(st.getItem(KEY)); if (valid(o)) S = { ...fresh(), ...o, count: { ...fresh().count, ...o.count } }; } catch { /* unreadable: start fresh */ }
+    try { const o = JSON.parse(st.getItem(KEY)); if (valid(o)) S = migrate({ ...fresh(), ...o, count: { ...fresh().count, ...o.count } }); } catch { /* unreadable: start fresh */ }
     return S;
   };
-  const save = () => { const st = storage(); persistent = !!st; if (st) try { st.setItem(KEY, JSON.stringify(S)); } catch { persistent = false; } };
+  const save = quiet => { const st = storage(); persistent = !!st; if (st) try { st.setItem(KEY, JSON.stringify(S)); } catch { persistent = false; } if (!quiet && MQ.cloud) MQ.cloud.poke(); };
 
   /* ---------- Adaptive engine ---------- */
   const RULES = { start: 2, window: 10, need: 6, needDown: 5, up: 0.9, keep: 0.7, low: 0.5 };
-  const top = id => S.topics[id] ||= { lvl: RULES.start, since: 0, guided: false };
+  const top = id => S.topics[id] ||= { lvl: RULES.start, at: 0, mod: 0, guided: false };
   /* Evidence = first answers only, never repeats of the same question. Possible guesses never help to move up. */
   const evidence = id => {
     const t = top(id);
-    return S.hist.filter(h => h.top === id && h.id > t.since && !h.rep && (h.sc === 1 ? h.lvl >= t.lvl : h.lvl <= t.lvl)).slice(-RULES.window);
+    return S.hist.filter(h => h.top === id && h.t > t.at && !h.rep && (h.sc === 1 ? h.lvl >= t.lvl : h.lvl <= t.lvl)).slice(-RULES.window);
   };
   const accOf = list => list.length ? list.reduce((a, h) => a + h.sc, 0) / list.length : null;
   const adapt = id => {
     const t = top(id), ev = evidence(id), acc = accOf(ev), solid = ev.filter(h => h.sc === 1 && !h.g).length;
     t.guided = ev.length >= RULES.need && acc >= RULES.low && acc < RULES.keep;
-    if (ev.length >= RULES.need && acc >= RULES.up && solid >= RULES.need - 1 && t.lvl < 5) { t.lvl++; t.since = S.nextId - 1; t.guided = false; S.count.levelUp++; return 'up'; }
+    if (ev.length >= RULES.need && acc >= RULES.up && solid >= RULES.need - 1 && t.lvl < 5) { t.lvl++; mark(t); t.guided = false; S.count.levelUp++; return 'up'; }
     if (ev.length >= RULES.needDown && acc < RULES.low) {
-      t.since = S.nextId - 1; t.guided = true;
+      mark(t); t.guided = true;
       if (t.lvl > 1) { t.lvl--; return 'down'; }
     }
     return null;
@@ -108,7 +118,7 @@
     it.tries.push({ key, raw: String(raw).slice(0, 80), ok });
     const quick = it.sec < (q.type === 'choice' ? 4 : 2);
     if (firstTry) {
-      const h = { id: S.nextId++, day: dayOf(), t: now(), top: q.topic, dom: q.domain, lvl: q.level, tpl: q.tpl, sc: ok && !it.shown ? (it.hints > (it.guided ? 1 : 0) ? 0.5 : 1) : 0, ok: ok && !it.shown ? 1 : 0, n: 1, sec: 0, m: s.mode, g: ok && quick ? 1 : 0, rep: it.same ? 1 : 0 };
+      const h = { id: S.nextId++, u: uid(), day: dayOf(), t: Math.max(now(), lastT() + 1), top: q.topic, dom: q.domain, lvl: q.level, tpl: q.tpl, sc: ok && !it.shown ? (it.hints > (it.guided ? 1 : 0) ? 0.5 : 1) : 0, ok: ok && !it.shown ? 1 : 0, n: 1, sec: 0, m: s.mode, g: ok && quick ? 1 : 0, rep: it.same ? 1 : 0 };
       S.hist.push(h); it.hist = h.id; if (S.hist.length > 6000) S.hist.shift();
     }
     const h = hist(it.hist); if (h) { h.n = it.tries.length; h.ok = ok && !it.shown ? 1 : h.ok; h.sec = Math.round(it.sec); if (work.solid) h.w = 1; }
@@ -134,7 +144,7 @@
   const note = (it, raw) => {
     const q = it.q; let m = S.mist.find(x => x.id === it.mis || x.id === it.noted);
     const shown = q.choices ? q.choices[+raw].t : String(raw).slice(0, 80);
-    if (!m) { m = { id: S.nextId++, q, first: shown, last: shown, day: dayOf(), lastDay: dayOf(), tries: [], stage: 0, due: addDays(dayOf(), 1) }; it.noted = m.id; S.mist.push(m); if (S.mist.length > 250) { const i = S.mist.findIndex(x => x.stage === 3); S.mist.splice(i < 0 ? 0 : i, 1); } }
+    if (!m) { m = { id: S.nextId++, u: uid(), q, first: shown, last: shown, day: dayOf(), lastDay: dayOf(), tries: [], stage: 0, due: addDays(dayOf(), 1) }; it.noted = m.id; S.mist.push(m); if (S.mist.length > 250) { const i = S.mist.findIndex(x => x.stage === 3); S.mist.splice(i < 0 ? 0 : i, 1); } }
     m.last = shown; m.lastDay = dayOf(); m.tries.push({ d: dayOf(), ok: 0 });
   };
   const review = (it, ok) => {
@@ -194,20 +204,59 @@
     return { weak, never, due, ready, explain: Object.entries(tough).filter(x => x[1] >= 2).sort((a, b) => b[1] - a[1]).slice(0, 3).map(([id, n]) => ({ t: MQ.topic(id), n })) };
   };
 
+  /* ---------- Joining devices ----------
+     Answers and mistakes are joined row by row. Points and counters are kept per device (S.dc holds the
+     other devices), so that two devices that were offline at the same time both count, and nothing counts twice. */
+  const device = () => { const st = storage(); let d = st && st.getItem('mathquest.dev'); if (!d) { d = uid(); if (st) st.setItem('mathquest.dev', d); } return d; };
+  const COUNTS = Object.keys(fresh().count);
+  const own = o => { const x = { points: o.points, count: { ...fresh().count, ...o.count } }; for (const k in o.dc || {}) { x.points -= o.dc[k].points; COUNTS.forEach(c => x.count[c] -= o.dc[k].count[c]); } return x; };
+  const maxOf = (a, b) => !a ? b : !b ? a : { points: Math.max(a.points, b.points), count: Object.fromEntries(COUNTS.map(c => [c, Math.max(a.count[c], b.count[c])])) };
+  const num = v => Number.isFinite(v) && v >= 0 ? v : 0, isDay = d => /^\d{4}-\d\d-\d\d$/.test(d);
+  const cleanDev = d => Object.fromEntries(Object.entries(d || {}).map(([k, v]) => [k, { points: num(v && v.points), count: Object.fromEntries(COUNTS.map(c => [c, num(v && v.count && v.count[c])])) }]));
+  const sync = {
+    sigH: h => [h.n, h.ok, h.sec, h.w ? 1 : 0].join('|'), sigM: m => [m.tries.length, m.stage, m.due, m.lastDay].join('|'),
+    goodM: m => m && m.q && MQ.generator.byId(m.q.tpl) && MQ.topic(m.q.topic) && Array.isArray(m.q.s) && Array.isArray(m.tries) && isDay(m.due) && isDay(m.lastDay) && isDay(m.day) && m.stage >= 0 && m.stage <= 3,
+    goodH: h => h && MQ.topic(h.top) && isDay(h.day) && Number.isFinite(h.t) && Number.isFinite(h.sec) && h.lvl >= 1 && h.lvl <= 5,
+    hist: rows => {
+      const by = new Map(S.hist.map(h => [h.u, h])); let ch = 0;
+      for (const r of rows) { const h = by.get(r.u), z = sync.sigH(r); if (!sync.goodH(r)) continue; if (!h) { const x = { ...r, id: S.nextId++, z }; S.hist.push(x); by.set(r.u, x); ch++; } else if (r.n > h.n || (r.n === h.n && (r.sec > h.sec || r.ok > h.ok))) { Object.assign(h, r, { id: h.id, z }); ch++; } else if (sync.sigH(h) === z) h.z = z; }
+      if (ch) { S.hist.sort((a, b) => a.t - b.t); if (S.hist.length > 6000) S.hist.splice(0, S.hist.length - 6000); } return ch;
+    },
+    mist: rows => {
+      const by = new Map(S.mist.map(m => [m.u, m])); let ch = 0;
+      for (const r of rows) { const m = by.get(r.u); if (!sync.goodM(r)) continue; const z = sync.sigM(r); if (!m) { const x = { ...r, id: S.nextId++, z }; S.mist.push(x); by.set(r.u, x); ch++; } else if (sync.sigM(m) === z) m.z = z; else if (r.tries.length > m.tries.length || (r.tries.length === m.tries.length && r.stage > m.stage)) { Object.assign(m, r, { id: m.id, z }); ch++; } }
+      if (ch) { S.mist.sort((a, b) => a.day < b.day ? -1 : a.day > b.day ? 1 : a.id - b.id); while (S.mist.length > 250) { const i = S.mist.findIndex(x => x.stage === 3); S.mist.splice(i < 0 ? 0 : i, 1); } } return ch;
+    },
+    /* Joins the shared state into this device and returns what the database should hold. */
+    state: r => {
+      const me = device(), dev = cleanDev(r.dev), mine = maxOf(own(S), dev[me]); delete dev[me];
+      for (const k in S.dc) dev[k] = maxOf(dev[k], S.dc[k]);
+      S.dc = dev; S.points = mine.points; S.count = { ...mine.count }; for (const k in dev) { S.points += dev[k].points; COUNTS.forEach(c => S.count[c] += dev[k].count[c]); }
+      for (const k in r.topics || {}) { const a = r.topics[k], b = S.topics[k]; if (MQ.topic(k) && a.lvl >= 1 && a.lvl <= 5 && (!b || num(a.mod) > (b.mod || 0))) S.topics[k] = { lvl: Math.round(a.lvl), at: num(a.at), mod: num(a.mod), guided: !!a.guided }; }
+      for (const k in r.badges || {}) if (BADGES.some(b => b.id === k) && isDay(r.badges[k]) && (!S.badges[k] || r.badges[k] < S.badges[k])) S.badges[k] = r.badges[k];
+      for (const k of ['daily', 'weekly']) if (r[k] && isDay(r[k].day) && (!S[k] || r[k].day > S[k].day)) S[k] = r[k];
+      checkBadges();
+      return { topics: S.topics, badges: S.badges, daily: S.daily, weekly: S.weekly, dev: { ...dev, [me]: mine } };
+    },
+    /* A clean start for another student, or after everything was deleted on another device. */
+    clear: cloud => { S = { ...fresh(), lang: S.lang, pin: S.pin, nick: '', cloud }; }
+  };
+
   /* ---------- Parent access: a simple gate, not security ---------- */
   const hash = s => { let h = 5381; for (const c of 'mq' + s) h = (h * 33 ^ c.charCodeAt(0)) >>> 0; return h.toString(36); };
   const parent = { has: () => !!S.pin, set: p => { S.pin = hash(p); save(); }, ok: p => S.pin === hash(p), clear: () => { S.pin = null; save(); } };
-  const reset = what => { const keep = { lang: S.lang, nick: S.nick, pin: S.pin }; if (what === 'all') S = { ...fresh(), ...keep }; else { S.topics[what] = { lvl: RULES.start, since: S.nextId - 1, guided: false }; } save(); };
-  const backup = () => { const { pin, session, ...o } = S; return JSON.stringify(o); };
+  const reset = what => { const keep = { lang: S.lang, nick: S.nick, pin: S.pin, cloud: S.cloud && MQ.cloud && MQ.cloud.signedIn() ? { ...S.cloud, reset: true, cur: null } : null }; if (what === 'all') S = { ...fresh(), ...keep }; else { const t = top(what); t.lvl = RULES.start; t.guided = false; mark(t); } save(); };
+  const backup = () => { const { pin, session, cloud, ...o } = S; return JSON.stringify({ ...o, did: device() }); };
   const restore = txt => {
     try {
       const o = JSON.parse(txt); if (!valid(o)) return false;
       const okQ = m => m && m.q && MQ.generator.byId(m.q.tpl) && MQ.topic(m.q.topic) && Array.isArray(m.q.s);
-      S = { ...fresh(), ...o, lang: o.lang === 'sv' ? 'sv' : 'en', nick: String(o.nick || '').slice(0, 16), pin: S.pin, session: null, hist: o.hist.filter(h => h && MQ.topic(h.top) && /^\d{4}-\d\d-\d\d$/.test(h.day) && isFinite(h.sec) && isFinite(h.lvl)), mist: o.mist.filter(okQ), count: { ...fresh().count, ...o.count } };
-      save(); return true;
+      const link = S.cloud && { ...S.cloud, cur: null }; if (o.did && o.did !== device()) { o.dc = { ...o.dc, [o.did]: own(o) }; delete o.dc[device()]; } delete o.did;
+      S = migrate({ ...fresh(), ...o, cloud: link, dc: o.dc || {}, lang: o.lang === 'sv' ? 'sv' : 'en', nick: String(o.nick || '').slice(0, 16), pin: S.pin, session: null, hist: o.hist.filter(h => h && MQ.topic(h.top) && /^\d{4}-\d\d-\d\d$/.test(h.day) && isFinite(h.sec) && isFinite(h.lvl)), mist: o.mist.filter(okQ), count: { ...fresh().count, ...o.count } });
+      [...S.hist, ...S.mist].forEach(x => delete x.z); S.nextId = Math.max(S.nextId, ...[...S.hist, ...S.mist].map(x => x.id + 1)); save(); return true;
     } catch { return false; }
   };
   const tick = sec => { const it = item(); if (it && !S.session.done && it.sec < 600) { it.sec += sec; const h = it.hist && hist(it.hist); if (h && it.status === 'open') h.sec = Math.round(it.sec); } };
 
-  Object.assign(MQ, { store: { get S() { return S; }, get persistent() { return persistent; }, load, save, start, item, next, finish, submit, reveal, hint, hintsOf, tick, hist, stats, streak, bestStreak, level, mastery, top, evidence, needsPractice, dueMistakes, recommend, parent, reset, backup, restore, BADGES, RULES, dayOf, addDays, weekStart, fresh, _reset: () => { S = fresh(); } } });
+  Object.assign(MQ, { store: { get S() { return S; }, get persistent() { return persistent; }, load, save, start, item, next, finish, submit, reveal, hint, hintsOf, tick, hist, stats, streak, bestStreak, level, mastery, top, evidence, needsPractice, dueMistakes, recommend, parent, reset, backup, restore, sync, BADGES, RULES, dayOf, addDays, weekStart, fresh, _reset: () => { S = fresh(); } } });
 })();

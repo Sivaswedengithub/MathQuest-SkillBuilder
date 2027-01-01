@@ -43,5 +43,15 @@ t('daily 10 mixed, weekly 20 over all domains, olympiad 5 at level 5', () => {
 });
 t('no repeats in 40 topic questions', () => { const g = []; for (let i = 0; i < 4; i++) { s.start({ mode: 'topic', topic: 'ops', level: 2 }); while (!s.S.session.done) { g.push(s.item().q.sig); ans(true); s.next(); } } A.strictEqual(new Set(g).size, 40); });
 t('backup and restore, reset by parent, PIN kept', () => { s.parent.set('1234'); run('ops', '11'); const b = s.backup(); A(!b.includes('"pin"')); s.reset('all'); A.strictEqual(s.S.hist.length, 0); A(s.parent.ok('1234') && !s.parent.ok('0000')); A(s.restore(b)); A.strictEqual(s.S.hist.length, 2); A.strictEqual(s.restore('{"x":1}'), false); A.strictEqual(s.restore('nope'), false); });
+t('two devices join without losing or doubling anything', () => {
+  const use = (d, st) => { mem['mathquest.dev'] = d; mem['mathquest.v1'] = st; s.load(); }, rows = () => JSON.parse(JSON.stringify([s.S.hist, s.S.mist]));
+  run('ops', '110'); let cloud = JSON.parse(JSON.stringify(s.sync.state({}))); const [h0, m0] = rows(), a = mem['mathquest.v1'], da = mem['mathquest.dev'], p0 = s.S.points;
+  use('devB', JSON.stringify(s.fresh())); s.sync.hist(h0); s.sync.mist(m0); cloud = JSON.parse(JSON.stringify(s.sync.state(cloud))); A.strictEqual(s.S.points, p0); A.strictEqual(s.S.hist.length, 3); D(1); run('area', '11'); cloud = JSON.parse(JSON.stringify(s.sync.state(cloud))); const pB = s.S.points, [h1, m1] = rows();
+  use(da, a); run('frac', '1'); const pA = s.S.points - p0; for (let i = 0; i < 2; i++) { s.sync.hist(h1); s.sync.mist(m1); cloud = JSON.parse(JSON.stringify(s.sync.state(cloud))); }
+  A.strictEqual(s.S.hist.length, 6); A.strictEqual(s.S.mist.length, 1); A.strictEqual(s.S.points, pB + pA);
+});
+t('progress saved by version 1 still opens', () => {
+  run('ops', '111111'); const o = JSON.parse(mem['mathquest.v1']); delete o.dc; delete o.cloud; o.hist.forEach(h => delete h.u); o.topics.ops = { lvl: 3, since: o.hist[5].id, guided: false }; mem['mathquest.v1'] = JSON.stringify(o); s.load(); A.strictEqual(s.S.hist.length, 6); A.strictEqual(s.top('ops').lvl, 3); A.strictEqual(s.evidence('ops').length, 0); A.strictEqual(new Set(s.S.hist.map(h => h.u)).size, 6);
+});
 t('English and Swedish have the same texts', () => { const e = Object.keys(MQ.I18N.en), v = Object.keys(MQ.I18N.sv); A.deepStrictEqual(e.filter(k => !v.includes(k)), []); A.deepStrictEqual(v.filter(k => !e.includes(k)), []); });
 (async () => { s._reset(); for (const tp of MQ.TOPICS) { s.start({ mode: 'topic', topic: tp.id }); const q = s.item().q; for (const i of ['explain', 'hint', 'example', 'simple', 'why']) { const r = await MQ.tutor.ask(i, { question: q, hints: 1, lastTry: { raw: wrong(q), ok: false } }); A(r.parts.length && r.source === 'rules'); const r2 = await MQ.tutor.ask(i, { topic: tp.id }); A(r2.parts.length); } } console.log('ok  tutor answers every intent for every topic'); await A.rejects(MQ.tutor.providers.ClaudeTutorProvider.ask()); console.log(`${ok + 1} groups passed`); })();

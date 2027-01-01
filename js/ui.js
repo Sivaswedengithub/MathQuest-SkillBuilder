@@ -3,7 +3,7 @@
   const st = MQ.store, { esc, html, plain } = MQ.text, $ = s => document.querySelector(s), t = (k, p) => MQ.I18N.t(k, p);
   st.load(); if (st.S.session && st.S.session.items.some(i => !i.q || !MQ.topic(i.q.topic))) st.S.session = null;
   const L = () => st.S.lang, H = x => html(x, L()), N = x => html(x, L()), TN = id => H(MQ.topic(id).n), pc = x => Math.round(x * 100);
-  const VIEWS = ['home', 'practice', 'play', 'mistakes', 'achievements', 'tutor', 'parents'];
+  const VIEWS = ['home', 'practice', 'play', 'mistakes', 'achievements', 'tutor', 'parents', 'author', 'account'];
   const ui = { view: 'home', setup: { mode: 'topic', topic: 'frac', level: 0, n: 10 }, res: null, msg: null, filter: 'due', open: null, unlocked: false, week: null, tut: null, tutTopic: 'frac', note: {}, editNick: false, sure: false, bk: '' };
   const date = (d, o = { day: 'numeric', month: 'short' }) => { const [y, m, x] = d.split('-').map(Number); return new Intl.DateTimeFormat(L() === 'sv' ? 'sv-SE' : 'en-GB', o).format(new Date(y, m - 1, x, 12)); };
   const when = d => d <= st.dayOf() ? t('today') : d === st.addDays(st.dayOf(), 1) ? t('tomorrow') : date(d);
@@ -108,6 +108,34 @@
 
   const tutorView = () => { const s = active(), lock = s && s.mode === 'weekly' && !st.item().tries.length && ui.tutTopic === ''; if (ui.tutTopic === '' && !s) ui.tutTopic = 'frac'; return `<section class="in"><h1>${t('tutT')}</h1><div class="tv"><div class="panel"><label for="tt">${t('tutAbout')}</label><select id="tt" data-c="tutTopic">${s ? `<option value="" ${ui.tutTopic === '' ? 'selected' : ''}>${t('tutQ')}</option>` : ''}${MQ.DOMAINS.map(d => `<optgroup label="${esc(plain(d.n, L()))}">${MQ.TOPICS.filter(x => x.dom === d.id).map(x => `<option value="${x.id}" ${ui.tutTopic === x.id ? 'selected' : ''}>${H(x.n)}</option>`).join('')}</optgroup>`).join('')}</select>${ui.tutTopic === '' ? `<div class="q">${H(st.item().q.p)}</div>${MQ.draw(st.item().q.vis, L())}${btn('resume', t('backQ'), 'red')}` : `<p><b>${t('objective')}:</b> ${H(MQ.topic(ui.tutTopic).obj)}.</p>${btn('quick', t('tryTopic'), 'red', ui.tutTopic)}`}</div>${tutorCard(null, lock)}</div></section>`; };
 
+  const author = () => `<section class="in aut"><h1>${t('author')}</h1><div class="panel"><div class="ini" aria-hidden="true">S</div><div><h2>${t('autName')}</h2><p class="sm">${t('autRole')} · ${t('autMade')}</p><p class="mis">${t('autMission')}</p></div></div><div class="acts">${btn('go', t('autGo'), 'red', 'practice')}</div></section>`;
+
+  /* ---------- Student account and registration ---------- */
+  const CL = MQ.cloud, FULL = !!(globalThis.MQ_CONFIG || {}).fullRegistration;
+  const cloudLine = () => {
+    const s = CL.status, bad = CL.err === 'signin', msg = bad ? 'ac_signin' : ['load', 'sync', 'offline', 'error', 'file'].includes(s) ? 'ac_' + s : CL.linked() && s === 'ok' ? 'ac_ok' : '';
+    return `<p role="status" class="sm">${msg ? t(msg) + (s === 'error' && CL.err && !bad ? ` (${esc(CL.err)})` : '') : ''} ${['offline', 'error'].includes(s) && !bad ? btn('acTry', t('acTry'), 'line small') : ''}</p>`;
+  };
+  const regForm = me => {
+    const v = ui.reg ||= me ? { nick: me.nickname, name: me.name || '', age: me.age || '', grade: me.grade, school: me.school || '', semail: me.student_email || '', pemail: me.parent_email } : { nick: st.S.nick, name: '', age: '', grade: 5, school: '', semail: '', pemail: '', ok: false, keep: true }, E = ui.regErr || {};
+    const f = (k, x = '') => `<div><label for="r_${k}">${t('r_' + k)}</label><input id="r_${k}" data-r="${k}" autocomplete="off" value="${esc(String(v[k]))}" ${x} ${E[k] ? `aria-invalid="true" aria-describedby="e_${k}"` : ''}><p class="er" id="e_${k}">${E[k] ? t(E[k]) : ''}</p></div>`;
+    const tick = (k, c) => `<label class="tick"><input type="checkbox" id="r_${k}" data-r="${k}" ${v[k] ? 'checked' : ''}><span>${t('r_' + k)}</span></label>${c && E[k] ? `<p class="er">${t(E[k])}</p>` : ''}`;
+    return `<form data-f="reg" novalidate class="panel reg"><h2>${t(me ? 'r_edit' : 'regT')}</h2><p>${t('regInfo')}</p><div class="flds">${FULL ? f('name', 'maxlength="60"') : f('nick', 'maxlength="16"')}${FULL ? f('age', 'inputmode="numeric" maxlength="2"') : ''}<div><label for="r_grade">${t('r_grade')}</label><select id="r_grade" data-r="grade">${[1, 2, 3, 4, 5, 6, 7, 8, 9].map(n => `<option value="${n}" ${+v.grade === n ? 'selected' : ''}>${t('r_gradeN', { n })}</option>`).join('')}</select></div>${FULL ? f('school', 'maxlength="100"') + f('semail', 'type="email" maxlength="254"') : ''}${f('pemail', 'type="email" maxlength="254"')}</div><p class="sm">${t('r_pemailInfo')}</p>${me ? '' : `${CL.loose() ? tick('keep') : ''}${tick('ok', 1)}<p class="sm">${t('acPriv')}</p>`}<div class="acts"><button class="btn red">${t(me ? 'save' : 'r_go')}</button></div><p role="status">${ui.note.reg || ''}</p></form>`;
+  };
+  const accountView = () => {
+    if (!CL.on) return home(); const me = CL.me;
+    const head = `<section class="in acc"><h1>${t('account')}</h1>`;
+    if (!CL.signedIn()) return `${head}<div class="panel"><p>${t('acIntro')}</p><div class="acts">${btn('acIn', t('acIn'), 'red', '', CL.status === 'load' ? 'disabled' : '')}</div>${cloudLine()}<p class="sm">${t('acPriv')}</p></div></section>`;
+    const out = `<div class="panel">${CL.user ? `<p>${t('acAs', { e: esc(CL.user.email || '') })}</p>` : ''}${cloudLine()}${me && !CL.linked() && CL.loose() ? `<p><b>${t('acLoose')}</b></p><div class="acts">${btn('acUse', t('acJoin'), 'red small', 1)}${btn('acUse', t('acOnly'), 'line small', 0)}</div>` : ''}<p class="sm">${t('acOutInfo')}</p>${ui.unsent ? `<p role="alert"><b>${t('acUnsent')}</b></p>` : ''}<div class="acts">${btn('acOut', t('acOut'), 'line small')}${ui.unsent ? btn('acOut', t('acForce'), 'line small', 1) : ''}</div></div>`;
+    return `${head}${me === null ? regForm(null) + out : me ? out + regForm(me) : out}</section>`;
+  };
+  const readReg = me => {
+    const v = ui.reg, E = {}, mail = x => /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(x), s = k => String(v[k] || '').trim();
+    if (FULL) { if (!s('name')) E.name = 'v_name'; if (!/^\d{1,2}$/.test(s('age')) || +s('age') < 5 || +s('age') > 19) E.age = 'v_age'; if (!s('school')) E.school = 'v_school'; if (s('semail') && !mail(s('semail'))) E.semail = 'v_mail'; } else if (!s('nick')) E.nick = 'v_nick';
+    if (!mail(s('pemail'))) E.pemail = 'v_mail'; if (!me && !v.ok) E.ok = 'v_ok'; ui.regErr = E; if (Object.keys(E).length) return null;
+    return { nickname: FULL ? (me ? me.nickname : s('name').split(/\s+/)[0].slice(0, 16)) : s('nick').slice(0, 16), grade: +v.grade, parent_email: s('pemail'), ...(FULL ? { name: s('name'), age: +s('age'), school: s('school'), student_email: s('semail') || null } : {}) };
+  };
+
   /* ---------- Parent view ---------- */
   const isoWeek = d => { const [y, m, x] = d.split('-').map(Number), a = new Date(Date.UTC(y, m - 1, x)); a.setUTCDate(a.getUTCDate() + 4 - (a.getUTCDay() || 7)); return Math.ceil(((a - Date.UTC(a.getUTCFullYear(), 0, 1)) / 864e5 + 1) / 7); };
   const mins = s => s < 60 && s ? '< 1 min' : s < 3600 ? `${Math.round(s / 60)} min` : `${Math.floor(s / 3600)} h ${Math.round(s % 3600 / 60)} min`;
@@ -129,8 +157,8 @@
     <div class="panel"><h2>${t('recT')}</h2><ul class="recs">${recs.map(x => `<li>${x[0]}</li>`).join('')}</ul><p class="sm">${t('recNote')}</p>${R.due.length ? `<h3>${t('toReview')}</h3><ul class="rv">${R.due.slice(0, 5).map(m => `<li>${H(m.q.p)} <small>${TN(m.q.topic)}, ${when(m.due)}</small></li>`).join('')}</ul>` : ''}</div></div>
     <div class="panel"><h2>${t('byTopic')}</h2><table class="tt"><thead><tr><th>${t('topic')}</th><th>${t('t_n')}</th><th>${t('t_acc')}</th><th>${t('t_lvl')}</th><th class="hs">${t('t_state')}</th></tr></thead><tbody>${tops.map(([x, s]) => `<tr><td>${H(x.n)}</td><td>${s.n}</td><td>${pc(s.acc)} %</td><td>${s.lvl}</td><td class="hs"><span class="st ${state(s)}">${t('st_' + state(s))}</span></td></tr>`).join('')}</tbody></table></div>`}
     <details class="panel"><summary>${t('how')}</summary><p>${t('howInfo')}</p></details>
-    <div class="panel set"><h2>${t('data')}</h2><p>${t('dataInfo')}</p><div class="sets"><div><label for="bk">${t('restoreL')}</label><textarea id="bk" rows="3" spellcheck="false">${esc(ui.bk)}</textarea><div class="acts">${btn('copy', t('copyB'), 'line small')}${btn('restore', t('restoreB'), 'line small')}</div><p role="status" class="er">${no.bk || ''}</p></div>
-    <div><label for="rt">${t('resetTopic')}</label><select id="rt">${MQ.TOPICS.map(x => `<option value="${x.id}">${H(x.n)} (${t('level', { n: st.top(x.id).lvl })})</option>`).join('')}</select><div class="acts">${btn('resetT', t('resetB'), 'line small')}</div><h3>${t('resetAll')}</h3>${ui.sure ? `<p>${t('resetSure')}</p><div class="acts">${btn('resetYes', t('resetYes'), 'red small')}${btn('sure', t('cancel'), 'line small', 0)}</div>` : btn('sure', t('resetAll'), 'line small', 1)}<p role="status" class="er">${no.rs || ''}</p></div></div></div></section>`;
+    <div class="panel set"><h2>${t('data')}</h2><p>${t(CL.linked() ? 'dataCloud' : 'dataInfo')}</p><div class="sets"><div><label for="bk">${t('restoreL')}</label><textarea id="bk" rows="3" spellcheck="false">${esc(ui.bk)}</textarea><div class="acts">${btn('copy', t('copyB'), 'line small')}${btn('restore', t('restoreB'), 'line small')}</div><p role="status" class="er">${no.bk || ''}</p></div>
+    <div><label for="rt">${t('resetTopic')}</label><select id="rt">${MQ.TOPICS.map(x => `<option value="${x.id}">${H(x.n)} (${t('level', { n: st.top(x.id).lvl })})</option>`).join('')}</select><div class="acts">${btn('resetT', t('resetB'), 'line small')}</div><h3>${t('resetAll')}</h3>${ui.sure ? `<p>${t(CL.linked() ? 'resetCloud' : 'resetSure')}</p><div class="acts">${btn('resetYes', t('resetYes'), 'red small')}${btn('sure', t('cancel'), 'line small', 0)}</div>` : btn('sure', t('resetAll'), 'line small', 1)}<p role="status" class="er">${no.rs || ''}</p>${CL.signedIn() && CL.user ? `<h3>${t('acAll')}</h3>${ui.del ? `<p>${t('acAllSure')}</p><div class="acts">${btn('acAllYes', t('acDelYes'), 'red small')}${btn('acDel', t('cancel'), 'line small')}</div>` : btn('acDel', t('acAll'), 'line small', 1)}` : ''}</div></div></div></section>`;
   };
   const drawCharts = () => document.querySelectorAll('[data-ch]').forEach(el => {
     const W = st.stats.week(ui.week), wd = d => date(d, { weekday: 'short' }), full = d => date(d, { weekday: 'long', day: 'numeric', month: 'short' });
@@ -140,19 +168,25 @@
   });
 
   /* ---------- Frame, routing and events ---------- */
-  const SCREENS = { home, practice, play, mistakes, achievements, tutor: tutorView, parents };
+  const SCREENS = { home, practice, play, mistakes, achievements, tutor: tutorView, parents, author, account: accountView };
+  const frame = () => { const a = $('#acc'); a.hidden = !CL.on; a.textContent = t(CL.signedIn() ? 'account' : 'signIn'); a.toggleAttribute('aria-current', ui.view === 'account'); };
   const render = focus => {
-    document.documentElement.lang = L(); document.title = 'MathQuest AI';
+    frame();
+    document.documentElement.lang = L(); document.title = `Math Quest · ${t('tagline')}`; $('#tag').textContent = t('tagline');
     $('#nav').innerHTML = ['home', 'practice', 'mistakes', 'achievements', 'tutor'].map(v => `<a href="#${v}" ${ui.view === v || (v === 'practice' && ui.view === 'play') ? 'aria-current="page"' : ''}>${t(v)}</a>`).join('');
     $('#par').textContent = t('parents'); $('#par').toggleAttribute('aria-current', ui.view === 'parents'); $('#lang').setAttribute('aria-label', t('language')); $('#lang').innerHTML = [['en', 'English'], ['sv', 'Svenska']].map(([k, n]) => `<button type="button" data-a="lang" data-v="${k}" lang="${k}" aria-pressed="${L() === k}"><span class="lw">${n}</span><span class="ls">${k.toUpperCase()}</span></button>`).join('');
-    $('#skip').textContent = t('skiplink'); $('#foot').innerHTML = `<p>${t('foot')}</p>`; $('#store').innerHTML = st.persistent ? '' : `<p>${t('noStore')}</p>`;
+    $('#skip').textContent = t('skiplink'); $('#foot').innerHTML = `<p>${t('foot')}</p><a href="#author" ${ui.view === 'author' ? 'aria-current="page"' : ''}>${t('author')}</a>`; $('#store').innerHTML = st.persistent ? '' : `<p>${t('noStore')}</p>`;
     $('#app').innerHTML = SCREENS[ui.view](); $('#app').className = 'v-' + ui.view; drawCharts(); $('#tip').hidden = true;
     if (focus) { const e = $(focus); if (e) e.focus({ preventScroll: focus === '#app' }); }
   };
-  const go = (v, top = true) => { ui.view = VIEWS.includes(v) ? v : 'home'; ui.note = {}; ui.sure = false; if (v !== 'parents') ui.unlocked = false; if (location.hash.slice(1) !== ui.view) location.hash = ui.view; render(); if (top) scrollTo(0, 0); };
+  const go = (v, top = true) => { ui.view = VIEWS.includes(v) ? v : 'home'; ui.note = {}; ui.sure = false; if (v !== 'parents') { ui.unlocked = false; ui.del = null; } if (v !== 'account') ui.reg = ui.regErr = ui.unsent = null; if (location.hash.slice(1) !== ui.view) location.hash = ui.view; render(); if (top) scrollTo(0, 0); };
   const begin = o => { st.start(o); ui.res = ui.msg = ui.tut = null; ui.showSol = 0; go('play'); };
   const redo = id => { const m = st.S.mist.find(x => x.id === +id); return m; };
+  const calm = () => { const e = document.activeElement; return ui.view !== 'play' && !ui.editNick && !(e && ['INPUT', 'TEXTAREA', 'SELECT'].includes(e.tagName) && $('#app').contains(e) && e.type !== 'checkbox'); };
   const A = {
+    acIn: () => CL.signIn(), acTry: () => CL.again(), acUse: async v => { ui.res = ui.tut = null; await CL.use(v === '1'); render(); },
+    acOut: async v => { ui.res = ui.tut = null; const r = await CL.signOut(v === '1'); ui.unsent = r === 'unsent'; if (r === true) ui.reg = null; render(); },
+    acDel: v => { ui.del = v || null; render(); }, acAllYes: async () => { ui.del = null; if (await CL.deleteAccount()) go('home'); else render(); },
     go: v => go(v), lang: v => { st.S.lang = v; st.save(); render(); }, nick: () => { ui.editNick = true; render('#nick'); },
     daily: () => begin({ mode: 'daily' }), resume: () => go('play'), quick: v => begin({ mode: 'topic', topic: v, n: 10 }),
     isle: v => { ui.setup.mode = 'topic'; const w = MQ.TOPICS.filter(x => x.dom === v); ui.setup.topic = w.sort((a, b) => (st.mastery(a.id) || 0) - (st.mastery(b.id) || 0))[0].id; go('practice'); $('#dom-' + v).scrollIntoView({ block: 'center' }); },
@@ -177,6 +211,11 @@
     resetT: () => { const v = $('#rt').value; st.reset(v); ui.note = { rs: t('topicDone', { t: TN(v) }) }; render(); }, resetYes: () => { st.reset('all'); ui.sure = false; ui.res = ui.tut = null; ui.note = { rs: t('resetDone') }; render(); }
   };
   const F = {
+    reg: async () => {
+      const me = CL.me, keep = !!ui.reg.keep, p = readReg(me); ui.note = {}; if (!p) { render(); const e = $('[aria-invalid]') || $('#r_ok'); return e && e.focus(); }
+      const b = $('.reg .btn'); b.disabled = true; const r = me ? await CL.edit(p) : await CL.register(p, keep);
+      if (r) { ui.reg = ui.regErr = null; ui.res = ui.tut = null; if (FULL === false || !me) { st.S.nick = p.nickname; if (st.S.cloud) st.S.cloud.nick = p.nickname; st.save(true); } ui.note = { reg: t('r_saved') }; } render();
+    },
     nick: () => { st.S.nick = $('#nick').value.trim().slice(0, 16); st.save(); ui.editNick = false; render(); },
     check: () => {
       const it = st.item(), c = $('[name=ans]:checked');
@@ -199,6 +238,7 @@
     const rb = $('[data-a=retry]'); if (rb && (k === 'draft' || k === 'why' || e.target.name === 'ans')) { rb.removeAttribute('data-a'); rb.type = 'submit'; rb.textContent = t('check'); }
     if (e.target.name === 'ans') { it.draft = e.target.value; st.save(); }
   });
+  document.addEventListener('input', e => { const k = e.target.dataset.r; if (k && ui.reg) ui.reg[k] = e.target.type === 'checkbox' ? e.target.checked : e.target.value; });
   document.addEventListener('change', e => {
     const n = e.target.name, c = e.target.dataset.c;
     if (n === 'mode') { ui.setup.mode = e.target.value; render(); $('[name=mode]:checked').focus(); } if (n === 'topic') { ui.setup.topic = e.target.value; const x = $('.opts small'); if (x && !ui.setup.level) x.textContent = t('autoNow', { n: st.top(ui.setup.topic).lvl }); }
@@ -215,5 +255,8 @@
   /* Time counts only while the question screen is visible and used within the last 90 seconds. */
   let n = 0; setInterval(() => { if (document.hidden || ui.view !== 'play' || !active() || st.item().status === 'solved' || Date.now() - act > 90000) return; st.tick(1); if (++n % 10 === 0) st.save(); }, 1000);
   addEventListener('pagehide', () => { if (active()) st.save(); });
+  /* News from the sync: redraw, but never while someone is answering or typing. */
+  CL.listen(changed => { if (calm() && (changed || ui.view === 'account')) render(); else frame(); });
+  if (CL.back) history.replaceState(null, '', location.pathname + location.search + '#account');
   const v0 = location.hash.slice(1); if (v0 === 'tutor' && active()) ui.tutTopic = ''; ui.view = VIEWS.includes(v0) && (v0 !== 'play' || st.S.session) ? v0 : 'home'; render();
 }
